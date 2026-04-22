@@ -358,3 +358,329 @@ def health_check(request):
         'status': 'ok',
         'message': 'Document Tracking API is running'
     })
+
+
+# ============================================
+# ADMIN VIEWS
+# ============================================
+
+from .permissions import IsAdmin
+from .serializers import (
+    AdminUserSerializer, AdminUserCreateSerializer, AdminUserUpdateSerializer,
+    AdminDocumentSerializer
+)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_statistics(request):
+    """Get system-wide statistics (admin only)"""
+    stats = {
+        'total_users': User.objects.count(),
+        'active_users': User.objects.filter(is_active=True).count(),
+        'admin_users': User.objects.filter(role='admin').count(),
+        'regular_users': User.objects.filter(role='user').count(),
+        'total_documents': Document.objects.filter(is_deleted=False).count(),
+        'total_storage': Document.objects.filter(is_deleted=False).aggregate(Sum('file_size'))['file_size__sum'] or 0,
+        'documents_by_status': {
+            'pending': Document.objects.filter(status='Pending', is_deleted=False).count(),
+            'approved': Document.objects.filter(status='Approved', is_deleted=False).count(),
+            'rejected': Document.objects.filter(status='Rejected', is_deleted=False).count(),
+            'in_review': Document.objects.filter(status='In Review', is_deleted=False).count(),
+        }
+    }
+    
+    # Calculate status distribution
+    total_docs = stats['total_documents'] or 1
+    status_distribution = [
+        {
+            'name': 'Approved',
+            'count': stats['documents_by_status']['approved'],
+            'percentage': round(stats['documents_by_status']['approved'] / total_docs * 100, 1)
+        },
+        {
+            'name': 'Pending',
+            'count': stats['documents_by_status']['pending'],
+            'percentage': round(stats['documents_by_status']['pending'] / total_docs * 100, 1)
+        },
+        {
+            'name': 'In Review',
+            'count': stats['documents_by_status']['in_review'],
+            'percentage': round(stats['documents_by_status']['in_review'] / total_docs * 100, 1)
+        },
+        {
+            'name': 'Rejected',
+            'count': stats['documents_by_status']['rejected'],
+            'percentage': round(stats['documents_by_status']['rejected'] / total_docs * 100, 1)
+        }
+    ]
+    
+    stats['status_distribution'] = status_distribution
+    
+    return Response({
+        'success': True,
+        'stats': stats
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_users_list(request):
+    """List all users (admin only)"""
+    users = User.objects.all().order_by('-date_joined')
+    
+    # Apply filters
+    search = request.query_params.get('search')
+    role_filter = request.query_params.get('role')
+    is_active = request.query_params.get('is_active')
+    
+    if search:
+        users = users.filter(
+            Q(email__icontains=search) |
+            Q(full_name__icontains=search) |
+            Q(username__icontains=search)
+        )
+    
+    if role_filter:
+        users = users.filter(role=role_filter)
+    
+    if is_active is not None:
+        users = users.filter(is_active=is_active.lower() == 'true')
+    
+    serializer = AdminUserSerializer(users, many=True)
+    
+    return Response({
+        'success': True,
+        'users': serializer.data,
+        'count': users.count()
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_create_user(request):
+    """Create new user (admin only)"""
+    serializer = AdminUserCreateSerializer(data=request.data)
+    
+    if serializer.is_valid():
+        user = serializer.save()
+        return Response({
+            'success': True,
+            'message': 'User created successfully',
+            'user': AdminUserSerializer(user).data
+        }, status=status.HTTP_201_CREATED)
+    
+    return Response({
+        'success': False,
+        'error': serializer.errors
+    }, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_get_user(request, user_id):
+    """Get user details (admin only)"""
+    try:
+        user = User.objects.get(id=user_id)
+        serializer = AdminUserSerializer(user)
+        
+        return Response({
+            'success': True,
+            'user': serializer.data
+        })
+    except User.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'User not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_update_user(request, user_id):
+    """Update user (admin only)"""
+    try:
+        user = User.objects.get(id=user_id)
+        serializer = AdminUserUpdateSerializer(user, data=request.data, partial=True)
+        
+        if serializer.is_valid():
+            serializer.save()
+            return Response({
+                'success': True,
+                'message': 'User updated successfully',
+                'user': AdminUserSerializer(user).data
+            })
+        
+        return Response({
+            'success': False,
+            'error': serializer.errors
+        }, status=status.HTTP_400_BAD_REQUEST)
+    except User.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'User not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_delete_user(request, user_id):
+    """Delete user (admin only)"""
+    try:
+        user = User.objects.get(id=user_id)
+        
+        # Prevent deleting yourself
+        if user.id == request.user.id:
+            return Response({
+                'success': False,
+                'error': 'You cannot delete your own account'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Soft delete - deactivate instead of deleting
+        user.is_active = False
+        user.save()
+        
+        return Response({
+            'success': True,
+            'message': 'User deactivated successfully'
+        })
+    except User.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'User not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_all_documents(request):
+    """Get all documents from all users (admin only)"""
+    documents = Document.objects.filter(is_deleted=False).order_by('-created_at')
+    
+    # Apply filters
+    search = request.query_params.get('search')
+    status_filter = request.query_params.get('status')
+    owner_filter = request.query_params.get('owner')
+    category_filter = request.query_params.get('category')
+    
+    if search:
+        documents = documents.filter(
+            Q(name__icontains=search) |
+            Q(description__icontains=search) |
+            Q(original_filename__icontains=search)
+        )
+    
+    if status_filter:
+        documents = documents.filter(status=status_filter)
+    
+    if owner_filter:
+        documents = documents.filter(owner_id=owner_filter)
+    
+    if category_filter:
+        documents = documents.filter(category=category_filter)
+    
+    serializer = AdminDocumentSerializer(documents, many=True, context={'request': request})
+    
+    return Response({
+        'success': True,
+        'documents': serializer.data,
+        'count': documents.count()
+    })
+
+
+@api_view(['PATCH'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_update_document_status(request, document_id):
+    """Update document status (admin only)"""
+    try:
+        document = Document.objects.get(id=document_id, is_deleted=False)
+        old_status = document.status
+        new_status = request.data.get('status')
+        comment = request.data.get('comment', '')
+        
+        if not new_status:
+            return Response({
+                'success': False,
+                'error': 'Status is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        document.status = new_status
+        document.save()
+        
+        # Create history entry
+        DocumentHistory.objects.create(
+            document=document,
+            action='status_changed',
+            changed_by=request.user,
+            old_status=old_status,
+            new_status=new_status,
+            comment=comment
+        )
+        
+        return Response({
+            'success': True,
+            'message': 'Document status updated successfully',
+            'document': AdminDocumentSerializer(document, context={'request': request}).data
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_delete_document(request, document_id):
+    """Delete document (admin only)"""
+    try:
+        document = Document.objects.get(id=document_id)
+        document.is_deleted = True
+        document.save()
+        
+        # Create history entry
+        DocumentHistory.objects.create(
+            document=document,
+            action='deleted_by_admin',
+            changed_by=request.user
+        )
+        
+        return Response({
+            'success': True,
+            'message': 'Document deleted successfully'
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_register(request):
+    """Register a new admin user"""
+    serializer = UserRegistrationSerializer(data=request.data)
+    if serializer.is_valid():
+        user = serializer.save()
+        
+        # Set role to admin
+        user.role = 'admin'
+        user.save()
+        
+        # Generate JWT tokens
+        refresh = RefreshToken.for_user(user)
+        
+        return Response({
+            'success': True,
+            'message': 'Admin registered successfully',
+            'token': str(refresh.access_token),
+            'refresh': str(refresh),
+            'user': UserSerializer(user).data
+        }, status=status.HTTP_201_CREATED)
+    
+    return Response({
+        'success': False,
+        'error': serializer.errors
+    }, status=status.HTTP_400_BAD_REQUEST)

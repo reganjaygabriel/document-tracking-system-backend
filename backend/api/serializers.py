@@ -177,3 +177,87 @@ class DocumentShareSerializer(serializers.ModelSerializer):
         model = DocumentShare
         fields = ['id', 'document', 'shared_with', 'shared_with_name', 'shared_by', 'shared_by_name', 'permission', 'created_at']
         read_only_fields = ['id', 'shared_by', 'created_at']
+
+
+# Admin Serializers
+class AdminUserSerializer(serializers.ModelSerializer):
+    """Serializer for admin user management"""
+    document_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = User
+        fields = [
+            'id', 'username', 'email', 'full_name', 'organization', 
+            'role', 'is_active', 'date_joined', 'last_login', 
+            'created_at', 'updated_at', 'document_count'
+        ]
+        read_only_fields = ['id', 'date_joined', 'last_login', 'created_at', 'updated_at']
+    
+    def get_document_count(self, obj):
+        return obj.owned_documents.filter(is_deleted=False).count()
+
+
+class AdminUserCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating users (admin only)"""
+    password = serializers.CharField(write_only=True, min_length=8)
+    
+    class Meta:
+        model = User
+        fields = ['username', 'email', 'password', 'full_name', 'organization', 'role']
+    
+    def create(self, validated_data):
+        user = User.objects.create_user(
+            username=validated_data.get('username', validated_data['email']),
+            email=validated_data['email'],
+            password=validated_data['password'],
+            full_name=validated_data['full_name'],
+            organization=validated_data.get('organization', ''),
+            role=validated_data.get('role', 'user')
+        )
+        return user
+
+
+class AdminUserUpdateSerializer(serializers.ModelSerializer):
+    """Serializer for updating users (admin only)"""
+    password = serializers.CharField(write_only=True, required=False, min_length=8)
+    
+    class Meta:
+        model = User
+        fields = ['email', 'full_name', 'organization', 'role', 'is_active', 'password']
+    
+    def update(self, instance, validated_data):
+        password = validated_data.pop('password', None)
+        
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        
+        if password:
+            instance.set_password(password)
+        
+        instance.save()
+        return instance
+
+
+class AdminDocumentSerializer(serializers.ModelSerializer):
+    """Serializer for admin document management (includes all users' documents)"""
+    owner_name = serializers.CharField(source='owner.full_name', read_only=True)
+    owner_email = serializers.CharField(source='owner.email', read_only=True)
+    uploaded_by_name = serializers.CharField(source='uploaded_by.full_name', read_only=True)
+    file_url = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Document
+        fields = [
+            'id', 'document_id', 'name', 'original_filename', 'file_url',
+            'file_type', 'file_size', 'description', 'status',
+            'owner', 'owner_name', 'owner_email', 
+            'uploaded_by', 'uploaded_by_name',
+            'category', 'version', 'is_deleted',
+            'created_at', 'updated_at'
+        ]
+    
+    def get_file_url(self, obj):
+        request = self.context.get('request')
+        if obj.file and request:
+            return request.build_absolute_uri(obj.file.url)
+        return None

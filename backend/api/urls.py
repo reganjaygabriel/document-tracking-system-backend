@@ -9,6 +9,7 @@ router.register(r'documents', views.DocumentViewSet, basename='document')
 urlpatterns = [
     # Authentication endpoints
     path('auth/register/', views.register, name='register'),
+    path('auth/admin/register/', views.admin_register, name='admin_register'),
     path('auth/login/', views.login, name='login'),
     path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('auth/me/', views.get_profile, name='profile'),
@@ -16,6 +17,17 @@ urlpatterns = [
     
     # Health check
     path('health/', views.health_check, name='health_check'),
+    
+    # Admin endpoints
+    path('admin/statistics/', views.admin_statistics, name='admin_statistics'),
+    path('admin/users/', views.admin_users_list, name='admin_users_list'),
+    path('admin/users/create/', views.admin_create_user, name='admin_create_user'),
+    path('admin/users/<int:user_id>/', views.admin_get_user, name='admin_get_user'),
+    path('admin/users/<int:user_id>/update/', views.admin_update_user, name='admin_update_user'),
+    path('admin/users/<int:user_id>/delete/', views.admin_delete_user, name='admin_delete_user'),
+    path('admin/documents/', views.admin_all_documents, name='admin_all_documents'),
+    path('admin/documents/<int:document_id>/status/', views.admin_update_document_status, name='admin_update_document_status'),
+    path('admin/documents/<int:document_id>/delete/', views.admin_delete_document, name='admin_delete_document'),
     
     # Document routes (from router)
     path('', include(router.urls)),
