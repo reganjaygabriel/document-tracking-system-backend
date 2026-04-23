@@ -102,3 +102,29 @@ class DocumentShare(models.Model):
     class Meta:
         db_table = 'document_shares'
         unique_together = ['document', 'shared_with']
+
+
+class Notification(models.Model):
+    """Notification model for user and admin notifications"""
+    TYPE_CHOICES = [
+        ('document_upload', 'Document Upload'),
+        ('status_change', 'Status Change'),
+        ('document_shared', 'Document Shared'),
+        ('system', 'System'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    type = models.CharField(max_length=50, choices=TYPE_CHOICES)
+    title = models.CharField(max_length=255)
+    message = models.TextField()
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, null=True, blank=True, related_name='notifications')
+    related_user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='related_notifications')
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.title} - {self.user.email}"
+
+    class Meta:
+        db_table = 'notifications'
+        ordering = ['-created_at']

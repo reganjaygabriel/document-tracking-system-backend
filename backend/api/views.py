@@ -162,9 +162,23 @@ class DocumentViewSet(viewsets.ModelViewSet):
     
     def create(self, request, *args, **kwargs):
         """Upload a new document"""
+        from .models import Notification
+        
         serializer = self.get_serializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         document = serializer.save()
+        
+        # Create notifications for all admins
+        admin_users = User.objects.filter(role='admin', is_active=True)
+        for admin in admin_users:
+            Notification.objects.create(
+                user=admin,
+                type='document_upload',
+                title='New Document Uploaded',
+                message=f'{request.user.full_name} uploaded "{document.name}"',
+                document=document,
+                related_user=request.user
+            )
         
         return Response({
             'success': True,
@@ -684,3 +698,79 @@ def admin_register(request):
         'success': False,
         'error': serializer.errors
     }, status=status.HTTP_400_BAD_REQUEST)
+
+
+
+# ============================================
+# NOTIFICATION VIEWS
+# ============================================
+
+from .models import Notification
+from .serializers import NotificationSerializer
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_notifications(request):
+    """Get notifications for current user"""
+    notifications = Notification.objects.filter(user=request.user).order_by('-created_at')[:50]
+    serializer = NotificationSerializer(notifications, many=True)
+    
+    unread_count = Notification.objects.filter(user=request.user, is_read=False).count()
+    
+    return Response({
+        'success': True,
+        'notifications': serializer.data,
+        'unread_count': unread_count
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_notification_read(request, notification_id):
+    """Mark a notification as read"""
+    try:
+        notification = Notification.objects.get(id=notification_id, user=request.user)
+        notification.is_read = True
+        notification.save()
+        
+        return Response({
+            'success': True,
+            'message': 'Notification marked as read'
+        })
+    except Notification.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Notification not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_all_notifications_read(request):
+    """Mark all notifications as read for current user"""
+    Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
+    
+    return Response({
+        'success': True,
+        'message': 'All notifications marked as read'
+    })
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def delete_notification(request, notification_id):
+    """Delete a notification"""
+    try:
+        notification = Notification.objects.get(id=notification_id, user=request.user)
+        notification.delete()
+        
+        return Response({
+            'success': True,
+            'message': 'Notification deleted'
+        })
+    except Notification.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Notification not found'
+        }, status=status.HTTP_404_NOT_FOUND)

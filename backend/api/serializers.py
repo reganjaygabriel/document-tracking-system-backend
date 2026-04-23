@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import Document, DocumentHistory, DocumentShare
+from .models import Document, DocumentHistory, DocumentShare, Notification
 
 User = get_user_model()
 
@@ -261,3 +261,21 @@ class AdminDocumentSerializer(serializers.ModelSerializer):
         if obj.file and request:
             return request.build_absolute_uri(obj.file.url)
         return None
+
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    """Serializer for Notification model"""
+    document_name = serializers.CharField(source='document.name', read_only=True)
+    document_id = serializers.IntegerField(source='document.id', read_only=True)
+    related_user_name = serializers.CharField(source='related_user.full_name', read_only=True)
+    related_user_email = serializers.CharField(source='related_user.email', read_only=True)
+    
+    class Meta:
+        model = Notification
+        fields = [
+            'id', 'type', 'title', 'message', 'document', 'document_name', 
+            'document_id', 'related_user', 'related_user_name', 'related_user_email',
+            'is_read', 'created_at'
+        ]
+        read_only_fields = ['id', 'created_at']

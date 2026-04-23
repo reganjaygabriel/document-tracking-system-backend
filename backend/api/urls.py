@@ -29,6 +29,12 @@ urlpatterns = [
     path('admin/documents/<int:document_id>/status/', views.admin_update_document_status, name='admin_update_document_status'),
     path('admin/documents/<int:document_id>/delete/', views.admin_delete_document, name='admin_delete_document'),
     
+    # Notification endpoints
+    path('notifications/', views.get_notifications, name='get_notifications'),
+    path('notifications/<int:notification_id>/read/', views.mark_notification_read, name='mark_notification_read'),
+    path('notifications/read-all/', views.mark_all_notifications_read, name='mark_all_notifications_read'),
+    path('notifications/<int:notification_id>/delete/', views.delete_notification, name='delete_notification'),
+    
     # Document routes (from router)
     path('', include(router.urls)),
 ]
