@@ -7,10 +7,23 @@ User = get_user_model()
 
 class UserSerializer(serializers.ModelSerializer):
     """Serializer for User model"""
+    profile_picture_url = serializers.SerializerMethodField()
+    
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'full_name', 'organization', 'role', 'created_at']
-        read_only_fields = ['id', 'created_at']
+        fields = ['id', 'username', 'email', 'full_name', 'organization', 'role', 'profile_picture', 'profile_picture_url', 'created_at']
+        read_only_fields = ['id', 'created_at', 'profile_picture_url']
+    
+    def get_profile_picture_url(self, obj):
+        if obj.profile_picture:
+            try:
+                request = self.context.get('request')
+                if request:
+                    return request.build_absolute_uri(obj.profile_picture.url)
+            except Exception as e:
+                # If file doesn't exist or any other error, return None
+                return None
+        return None
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):

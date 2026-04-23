@@ -4,6 +4,13 @@ import uuid
 import os
 
 
+def profile_picture_upload_path(instance, filename):
+    """Generate upload path for profile pictures"""
+    ext = filename.split('.')[-1]
+    filename = f"{uuid.uuid4()}.{ext}"
+    return os.path.join('profile_pictures', filename)
+
+
 class User(AbstractUser):
     """Custom User model"""
     full_name = models.CharField(max_length=255)
@@ -13,6 +20,7 @@ class User(AbstractUser):
         choices=[('user', 'User'), ('admin', 'Admin')],
         default='user'
     )
+    profile_picture = models.ImageField(upload_to=profile_picture_upload_path, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

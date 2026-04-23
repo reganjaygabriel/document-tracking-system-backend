@@ -14,6 +14,8 @@ urlpatterns = [
     path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('auth/me/', views.get_profile, name='profile'),
     path('auth/profile/', views.update_profile, name='update_profile'),
+    path('auth/profile/picture/', views.upload_profile_picture, name='upload_profile_picture'),
+    path('auth/profile/picture/delete/', views.delete_profile_picture, name='delete_profile_picture'),
     
     # Health check
     path('health/', views.health_check, name='health_check'),

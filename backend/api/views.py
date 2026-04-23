@@ -80,7 +80,7 @@ def login(request):
 @permission_classes([IsAuthenticated])
 def get_profile(request):
     """Get current user profile"""
-    serializer = UserSerializer(request.user)
+    serializer = UserSerializer(request.user, context={'request': request})
     return Response({
         'success': True,
         'user': serializer.data
@@ -92,7 +92,7 @@ def get_profile(request):
 def update_profile(request):
     """Update user profile"""
     user = request.user
-    serializer = UserSerializer(user, data=request.data, partial=True)
+    serializer = UserSerializer(user, data=request.data, partial=True, context={'request': request})
     
     if serializer.is_valid():
         serializer.save()
@@ -106,6 +106,54 @@ def update_profile(request):
         'success': False,
         'error': serializer.errors
     }, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def upload_profile_picture(request):
+    """Upload or update profile picture"""
+    user = request.user
+    
+    if 'profile_picture' not in request.FILES:
+        return Response({
+            'success': False,
+            'error': 'No profile picture provided'
+        }, status=status.HTTP_400_BAD_REQUEST)
+    
+    # Delete old profile picture if exists
+    if user.profile_picture:
+        user.profile_picture.delete()
+    
+    # Save new profile picture
+    user.profile_picture = request.FILES['profile_picture']
+    user.save()
+    
+    serializer = UserSerializer(user, context={'request': request})
+    
+    return Response({
+        'success': True,
+        'message': 'Profile picture uploaded successfully',
+        'user': serializer.data
+    })
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def delete_profile_picture(request):
+    """Delete profile picture"""
+    user = request.user
+    
+    if user.profile_picture:
+        user.profile_picture.delete()
+        user.save()
+    
+    serializer = UserSerializer(user, context={'request': request})
+    
+    return Response({
+        'success': True,
+        'message': 'Profile picture deleted successfully',
+        'user': serializer.data
+    })
 
 
 class DocumentViewSet(viewsets.ModelViewSet):
