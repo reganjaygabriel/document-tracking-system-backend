@@ -128,3 +128,20 @@ class Notification(models.Model):
     class Meta:
         db_table = 'notifications'
         ordering = ['-created_at']
+
+
+class ChatMessage(models.Model):
+    """Chat message model for user-admin communication"""
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='chat_messages', null=True, blank=True)
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_messages')
+    receiver = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_messages', null=True, blank=True)
+    message = models.TextField()
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Message from {self.sender.email} at {self.created_at}"
+
+    class Meta:
+        db_table = 'chat_messages'
+        ordering = ['created_at']

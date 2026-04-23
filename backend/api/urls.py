@@ -35,6 +35,12 @@ urlpatterns = [
     path('notifications/read-all/', views.mark_all_notifications_read, name='mark_all_notifications_read'),
     path('notifications/<int:notification_id>/delete/', views.delete_notification, name='delete_notification'),
     
+    # Chat endpoints
+    path('chat/messages/', views.get_chat_messages, name='get_chat_messages'),
+    path('chat/send/', views.send_chat_message, name='send_chat_message'),
+    path('chat/mark-read/', views.mark_chat_messages_read, name='mark_chat_messages_read'),
+    path('chat/conversations/', views.get_chat_conversations, name='get_chat_conversations'),
+    
     # Document routes (from router)
     path('', include(router.urls)),
 ]

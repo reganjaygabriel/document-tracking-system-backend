@@ -774,3 +774,294 @@ def delete_notification(request, notification_id):
             'success': False,
             'error': 'Notification not found'
         }, status=status.HTTP_404_NOT_FOUND)
+
+
+
+# ============================================
+# CHAT VIEWS
+# ============================================
+
+from .models import ChatMessage
+from .serializers import ChatMessageSerializer
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_chat_messages(request):
+    """Get chat messages for current user"""
+    user = request.user
+    document_id = request.query_params.get('document_id')
+    user_id = request.query_params.get('user_id')
+    
+    if document_id:
+        # Get messages for specific document
+        if user.role == 'admin':
+            # Admin sees all messages for this document
+            messages = ChatMessage.objects.filter(document_id=document_id)
+        else:
+            # User sees messages they sent or received
+            messages = ChatMessage.objects.filter(
+                document_id=document_id
+            ).filter(
+                Q(sender=user) | Q(receiver=user) | Q(receiver__isnull=True)
+            )
+    elif user_id:
+        # Get messages for specific user conversation (admin only)
+        if user.role == 'admin':
+            messages = ChatMessage.objects.filter(
+                Q(sender_id=user_id, receiver=user) | Q(sender=user, receiver_id=user_id),
+                document__isnull=True
+            )
+        else:
+            messages = ChatMessage.objects.filter(
+                Q(sender=user) | Q(receiver=user),
+                document__isnull=True
+            )
+    else:
+        # Get all messages for user
+        if user.role == 'admin':
+            # Admin sees all general chat messages
+            messages = ChatMessage.objects.filter(document__isnull=True)
+        else:
+            # User sees their messages
+            messages = ChatMessage.objects.filter(
+                Q(sender=user) | Q(receiver=user) | Q(receiver__isnull=True)
+            )
+    
+    serializer = ChatMessageSerializer(messages, many=True)
+    
+    # Get unread count
+    unread_count = ChatMessage.objects.filter(
+        receiver=user,
+        is_read=False
+    ).count()
+    
+    return Response({
+        'success': True,
+        'messages': serializer.data,
+        'unread_count': unread_count
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def send_chat_message(request):
+    """Send a chat message"""
+    user = request.user
+    document_id = request.data.get('document_id')
+    message_text = request.data.get('message')
+    receiver_id = request.data.get('receiver_id')
+    
+    if not message_text:
+        return Response({
+            'success': False,
+            'error': 'Message is required'
+        }, status=status.HTTP_400_BAD_REQUEST)
+    
+    # Determine receiver
+    receiver = None
+    if receiver_id:
+        try:
+            receiver = User.objects.get(id=receiver_id)
+        except User.DoesNotExist:
+            pass
+    elif document_id:
+        # If user is sending, receiver is admin (any admin)
+        # If admin is sending, receiver is document owner
+        try:
+            document = Document.objects.get(id=document_id)
+            if user.role == 'admin':
+                receiver = document.owner
+            else:
+                # Send to any admin
+                receiver = User.objects.filter(role='admin', is_active=True).first()
+        except Document.DoesNotExist:
+            pass
+    else:
+        # General message without document
+        if user.role == 'admin':
+            # Admin needs to specify receiver_id for general messages
+            pass
+        else:
+            # User sending general message - send to any admin
+            receiver = User.objects.filter(role='admin', is_active=True).first()
+    
+    # Create message
+    chat_message = ChatMessage.objects.create(
+        document_id=document_id if document_id else None,
+        sender=user,
+        receiver=receiver,
+        message=message_text
+    )
+    
+    # Create notification for receiver
+    if receiver:
+        Notification.objects.create(
+            user=receiver,
+            type='system',
+            title='New Message',
+            message=f'{user.full_name} sent you a message',
+            document_id=document_id if document_id else None,
+            related_user=user
+        )
+    
+    serializer = ChatMessageSerializer(chat_message)
+    
+    return Response({
+        'success': True,
+        'message': 'Message sent successfully',
+        'chat_message': serializer.data
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_chat_messages_read(request):
+    """Mark chat messages as read"""
+    document_id = request.data.get('document_id')
+    user_id = request.data.get('user_id')
+    
+    if document_id:
+        ChatMessage.objects.filter(
+            document_id=document_id,
+            receiver=request.user,
+            is_read=False
+        ).update(is_read=True)
+    elif user_id:
+        # Mark messages from specific user as read
+        ChatMessage.objects.filter(
+            sender_id=user_id,
+            receiver=request.user,
+            is_read=False
+        ).update(is_read=True)
+    else:
+        ChatMessage.objects.filter(
+            receiver=request.user,
+            is_read=False
+        ).update(is_read=True)
+    
+    return Response({
+        'success': True,
+        'message': 'Messages marked as read'
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_chat_conversations(request):
+    """Get list of conversations (grouped by document or user)"""
+    user = request.user
+    
+    conversations = []
+    
+    if user.role == 'admin':
+        # Admin sees all conversations
+        # Get all unique users who have sent messages
+        from django.db.models import Max
+        
+        # Get conversations with documents
+        documents_with_messages = Document.objects.filter(
+            chat_messages__isnull=False
+        ).distinct()
+        
+        for doc in documents_with_messages:
+            last_message = ChatMessage.objects.filter(document=doc).order_by('-created_at').first()
+            unread_count = ChatMessage.objects.filter(
+                document=doc,
+                receiver=user,
+                is_read=False
+            ).count()
+            
+            conversations.append({
+                'document_id': doc.id,
+                'document_name': doc.name,
+                'owner_name': doc.owner.full_name,
+                'last_message': last_message.message if last_message else '',
+                'last_message_time': last_message.created_at if last_message else doc.created_at,
+                'unread_count': unread_count
+            })
+        
+        # Get conversations without documents (general chat)
+        general_messages = ChatMessage.objects.filter(
+            document__isnull=True
+        ).values('sender').annotate(
+            last_message_time=Max('created_at')
+        )
+        
+        for msg_group in general_messages:
+            sender = User.objects.get(id=msg_group['sender'])
+            if sender.id != user.id:  # Don't show conversation with yourself
+                last_message = ChatMessage.objects.filter(
+                    document__isnull=True,
+                    sender=sender
+                ).order_by('-created_at').first()
+                
+                unread_count = ChatMessage.objects.filter(
+                    document__isnull=True,
+                    sender=sender,
+                    receiver=user,
+                    is_read=False
+                ).count()
+                
+                conversations.append({
+                    'document_id': None,
+                    'document_name': f'Chat with {sender.full_name}',
+                    'owner_name': sender.full_name,
+                    'last_message': last_message.message if last_message else '',
+                    'last_message_time': last_message.created_at if last_message else msg_group['last_message_time'],
+                    'unread_count': unread_count,
+                    'user_id': sender.id
+                })
+    else:
+        # User sees only their conversations
+        documents = Document.objects.filter(
+            Q(chat_messages__sender=user) | Q(chat_messages__receiver=user),
+            owner=user
+        ).distinct()
+        
+        for doc in documents:
+            last_message = ChatMessage.objects.filter(document=doc).order_by('-created_at').first()
+            unread_count = ChatMessage.objects.filter(
+                document=doc,
+                receiver=user,
+                is_read=False
+            ).count()
+            
+            conversations.append({
+                'document_id': doc.id,
+                'document_name': doc.name,
+                'owner_name': doc.owner.full_name,
+                'last_message': last_message.message if last_message else '',
+                'last_message_time': last_message.created_at if last_message else doc.created_at,
+                'unread_count': unread_count
+            })
+        
+        # Check for general chat messages
+        general_messages = ChatMessage.objects.filter(
+            Q(sender=user) | Q(receiver=user),
+            document__isnull=True
+        ).order_by('-created_at').first()
+        
+        if general_messages:
+            unread_count = ChatMessage.objects.filter(
+                document__isnull=True,
+                receiver=user,
+                is_read=False
+            ).count()
+            
+            conversations.append({
+                'document_id': None,
+                'document_name': 'General Chat',
+                'owner_name': 'Admin Support',
+                'last_message': general_messages.message,
+                'last_message_time': general_messages.created_at,
+                'unread_count': unread_count
+            })
+    
+    # Sort by last message time
+    conversations.sort(key=lambda x: x['last_message_time'], reverse=True)
+    
+    return Response({
+        'success': True,
+        'conversations': conversations
+    })
