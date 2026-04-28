@@ -854,17 +854,12 @@ def get_chat_messages(request):
                 Q(sender=user) | Q(receiver=user) | Q(receiver__isnull=True)
             )
     elif user_id:
-        # Get messages for specific user conversation (admin only)
-        if user.role == 'admin':
-            messages = ChatMessage.objects.filter(
-                Q(sender_id=user_id, receiver=user) | Q(sender=user, receiver_id=user_id),
-                document__isnull=True
-            )
-        else:
-            messages = ChatMessage.objects.filter(
-                Q(sender=user) | Q(receiver=user),
-                document__isnull=True
-            )
+        # Get messages for specific user conversation (both admin and regular users)
+        # Only show messages between current user and the specified user
+        messages = ChatMessage.objects.filter(
+            Q(sender_id=user_id, receiver=user) | Q(sender=user, receiver_id=user_id),
+            document__isnull=True
+        )
     else:
         # Get all messages for user
         if user.role == 'admin':
@@ -1030,35 +1025,47 @@ def get_chat_conversations(request):
             })
         
         # Get conversations without documents (general chat)
+        # Only show conversations where at least one participant is an admin
         general_messages = ChatMessage.objects.filter(
-            document__isnull=True
-        ).values('sender').annotate(
+            Q(document__isnull=True) & (Q(sender__role='admin') | Q(receiver__role='admin'))
+        ).values('sender', 'receiver').annotate(
             last_message_time=Max('created_at')
         )
         
+        # Track unique conversations (avoid duplicates)
+        seen_users = set()
+        
         for msg_group in general_messages:
             sender = User.objects.get(id=msg_group['sender'])
-            if sender.id != user.id:  # Don't show conversation with yourself
+            receiver_id = msg_group['receiver']
+            
+            # Determine the other user in the conversation
+            other_user = sender if sender.id != user.id else (User.objects.get(id=receiver_id) if receiver_id else None)
+            
+            if other_user and other_user.id not in seen_users and other_user.id != user.id:
+                seen_users.add(other_user.id)
+                
+                # Get the last message in this conversation
                 last_message = ChatMessage.objects.filter(
-                    document__isnull=True,
-                    sender=sender
+                    Q(document__isnull=True) & 
+                    (Q(sender=user, receiver=other_user) | Q(sender=other_user, receiver=user))
                 ).order_by('-created_at').first()
                 
                 unread_count = ChatMessage.objects.filter(
                     document__isnull=True,
-                    sender=sender,
+                    sender=other_user,
                     receiver=user,
                     is_read=False
                 ).count()
                 
                 conversations.append({
                     'document_id': None,
-                    'document_name': f'Chat with {sender.full_name}',
-                    'owner_name': sender.full_name,
+                    'document_name': f'Chat with {other_user.full_name}',
+                    'owner_name': other_user.full_name,
                     'last_message': last_message.message if last_message else '',
                     'last_message_time': last_message.created_at if last_message else msg_group['last_message_time'],
                     'unread_count': unread_count,
-                    'user_id': sender.id
+                    'user_id': other_user.id
                 })
     else:
         # User sees only their conversations
@@ -1112,4 +1119,37 @@ def get_chat_conversations(request):
     return Response({
         'success': True,
         'conversations': conversations
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_available_users(request):
+    """Get list of users available for chat (for regular users)"""
+    current_user = request.user
+    
+    # Get all active users except current user
+    users = User.objects.filter(is_active=True).exclude(id=current_user.id).order_by('full_name')
+    
+    user_list = []
+    for user in users:
+        # Get unread message count from this user
+        unread_count = ChatMessage.objects.filter(
+            sender=user,
+            receiver=current_user,
+            is_read=False,
+            document__isnull=True
+        ).count()
+        
+        user_list.append({
+            'id': user.id,
+            'full_name': user.full_name,
+            'email': user.email,
+            'role': user.role,
+            'unread_count': unread_count
+        })
+    
+    return Response({
+        'success': True,
+        'users': user_list
     })

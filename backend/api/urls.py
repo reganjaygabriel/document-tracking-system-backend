@@ -42,6 +42,7 @@ urlpatterns = [
     path('chat/send/', views.send_chat_message, name='send_chat_message'),
     path('chat/mark-read/', views.mark_chat_messages_read, name='mark_chat_messages_read'),
     path('chat/conversations/', views.get_chat_conversations, name='get_chat_conversations'),
+    path('chat/available-users/', views.get_available_users, name='get_available_users'),
     
     # Document routes (from router)
     path('', include(router.urls)),
