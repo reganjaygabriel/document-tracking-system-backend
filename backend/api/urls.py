@@ -44,6 +44,9 @@ urlpatterns = [
     path('chat/conversations/', views.get_chat_conversations, name='get_chat_conversations'),
     path('chat/available-users/', views.get_available_users, name='get_available_users'),
     
+    # User profile endpoints
+    path('users/<int:user_id>/profile/', views.get_user_profile, name='get_user_profile'),
+    
     # Document routes (from router)
     path('', include(router.urls)),
 ]

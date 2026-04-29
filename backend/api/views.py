@@ -557,6 +557,35 @@ def admin_get_user(request, user_id):
         }, status=status.HTTP_404_NOT_FOUND)
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_user_profile(request, user_id):
+    """Get user profile (accessible to all authenticated users)"""
+    try:
+        user = User.objects.get(id=user_id)
+        
+        # Return basic profile information
+        profile_data = {
+            'id': user.id,
+            'email': user.email,
+            'full_name': user.full_name,
+            'role': user.role,
+            'is_active': user.is_active,
+            'date_joined': user.date_joined,
+            'profile_picture': user.profile_picture.url if user.profile_picture else None
+        }
+        
+        return Response({
+            'success': True,
+            'user': profile_data
+        })
+    except User.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'User not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
 @api_view(['PUT', 'PATCH'])
 @permission_classes([IsAuthenticated, IsAdmin])
 def admin_update_user(request, user_id):
