@@ -300,14 +300,21 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source='sender.full_name', read_only=True)
     sender_email = serializers.CharField(source='sender.email', read_only=True)
     sender_role = serializers.CharField(source='sender.role', read_only=True)
+    sender_profile_picture = serializers.SerializerMethodField()
     receiver_name = serializers.CharField(source='receiver.full_name', read_only=True)
     document_name = serializers.CharField(source='document.name', read_only=True)
+    
+    def get_sender_profile_picture(self, obj):
+        """Get sender's profile picture URL"""
+        if obj.sender and obj.sender.profile_picture:
+            return obj.sender.profile_picture.url
+        return None
     
     class Meta:
         model = ChatMessage
         fields = [
             'id', 'document', 'document_name', 'sender', 'sender_name', 
-            'sender_email', 'sender_role', 'receiver', 'receiver_name',
+            'sender_email', 'sender_role', 'sender_profile_picture', 'receiver', 'receiver_name',
             'message', 'is_read', 'created_at'
         ]
         read_only_fields = ['id', 'sender', 'created_at']
