@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Sum
+from django_ratelimit.decorators import ratelimit
 from .models import Document, DocumentHistory, DocumentShare
 from .serializers import (
     UserSerializer, UserRegistrationSerializer, DocumentSerializer,
@@ -40,10 +41,11 @@ def register(request):
     }, status=status.HTTP_400_BAD_REQUEST)
 
 
+@ratelimit(key='ip', rate='5/m', method='POST', block=True)
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def login(request):
-    """Login user"""
+    """Login user with rate limiting and account lockout protection"""
     from django.contrib.auth import authenticate
     
     email = request.data.get('email')
@@ -55,25 +57,54 @@ def login(request):
             'error': 'Email and password are required'
         }, status=status.HTTP_400_BAD_REQUEST)
     
-    # Authenticate user
-    user = authenticate(username=email, password=password)
-    
-    if user is None:
+    try:
+        user = User.objects.get(email=email)
+        
+        # Check if account is locked
+        if user.is_account_locked():
+            return Response({
+                'success': False,
+                'error': 'Account temporarily locked due to multiple failed login attempts. Please try again in 30 minutes.'
+            }, status=status.HTTP_403_FORBIDDEN)
+        
+        # Authenticate user
+        auth_user = authenticate(username=email, password=password)
+        
+        if auth_user is None:
+            # Increment failed attempts
+            user.increment_failed_login()
+            
+            remaining = 5 - user.failed_login_attempts
+            if remaining > 0:
+                return Response({
+                    'success': False,
+                    'error': f'Invalid email or password. {remaining} attempt(s) remaining before account lockout.'
+                }, status=status.HTTP_401_UNAUTHORIZED)
+            else:
+                return Response({
+                    'success': False,
+                    'error': 'Account locked due to multiple failed attempts. Please try again in 30 minutes.'
+                }, status=status.HTTP_403_FORBIDDEN)
+        
+        # Success - reset failed attempts
+        user.reset_failed_login()
+        
+        # Generate JWT tokens
+        refresh = RefreshToken.for_user(auth_user)
+        
+        return Response({
+            'success': True,
+            'message': 'Login successful',
+            'token': str(refresh.access_token),
+            'refresh': str(refresh),
+            'user': UserSerializer(auth_user).data
+        })
+        
+    except User.DoesNotExist:
         return Response({
             'success': False,
             'error': 'Invalid email or password'
         }, status=status.HTTP_401_UNAUTHORIZED)
-    
-    # Generate JWT tokens
-    refresh = RefreshToken.for_user(user)
-    
-    return Response({
-        'success': True,
-        'message': 'Login successful',
-        'token': str(refresh.access_token),
-        'refresh': str(refresh),
-        'user': UserSerializer(user).data
-    })
 
 
 @api_view(['GET'])
@@ -163,7 +194,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """Get documents based on user role"""
         user = self.request.user
-        queryset = Document.objects.filter(is_deleted=False)
+        # Exclude both deleted and archived documents from regular list
+        queryset = Document.objects.filter(is_deleted=False, is_archived=False)
         
         # Non-admin users can only see their own documents
         if user.role != 'admin':
@@ -256,7 +288,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
         })
     
     def destroy(self, request, *args, **kwargs):
-        """Soft delete document"""
+        """Archive document instead of deleting"""
+        from django.utils import timezone
+        
         instance = self.get_object()
         
         # Check permissions
@@ -266,19 +300,23 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 'error': 'You do not have permission to delete this document'
             }, status=status.HTTP_403_FORBIDDEN)
         
-        instance.is_deleted = True
+        # Archive the document instead of deleting
+        instance.is_archived = True
+        instance.archived_at = timezone.now()
+        instance.archived_by = request.user
         instance.save()
         
         # Create history entry
         DocumentHistory.objects.create(
             document=instance,
-            action='deleted',
-            changed_by=request.user
+            action='archived',
+            changed_by=request.user,
+            comment='Document archived by user'
         )
         
         return Response({
             'success': True,
-            'message': 'Document deleted successfully'
+            'message': 'Document moved to archive successfully'
         })
     
     @action(detail=True, methods=['patch'])
@@ -646,7 +684,7 @@ def admin_delete_user(request, user_id):
 @permission_classes([IsAuthenticated, IsAdmin])
 def admin_all_documents(request):
     """Get all documents from all users (admin only)"""
-    documents = Document.objects.filter(is_deleted=False).order_by('-created_at')
+    documents = Document.objects.filter(is_deleted=False, is_archived=False).order_by('-created_at')
     
     # Apply filters
     search = request.query_params.get('search')
@@ -723,27 +761,218 @@ def admin_update_document_status(request, document_id):
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated, IsAdmin])
 def admin_delete_document(request, document_id):
-    """Delete document (admin only)"""
+    """Archive document instead of deleting (admin only)"""
     try:
+        from django.utils import timezone
+        
         document = Document.objects.get(id=document_id)
-        document.is_deleted = True
+        document.is_archived = True
+        document.archived_at = timezone.now()
+        document.archived_by = request.user
         document.save()
         
         # Create history entry
         DocumentHistory.objects.create(
             document=document,
-            action='deleted_by_admin',
-            changed_by=request.user
+            action='archived',
+            changed_by=request.user,
+            comment='Document archived by admin'
         )
         
         return Response({
             'success': True,
-            'message': 'Document deleted successfully'
+            'message': 'Document archived successfully'
         })
     except Document.DoesNotExist:
         return Response({
             'success': False,
             'error': 'Document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_archived_documents(request):
+    """Get all archived documents (admin only)"""
+    documents = Document.objects.filter(is_archived=True).order_by('-archived_at')
+    
+    # Apply filters
+    search = request.query_params.get('search', '')
+    status_filter = request.query_params.get('status', '')
+    category_filter = request.query_params.get('category', '')
+    
+    if search:
+        documents = documents.filter(
+            models.Q(name__icontains=search) |
+            models.Q(original_filename__icontains=search) |
+            models.Q(owner__full_name__icontains=search) |
+            models.Q(owner__email__icontains=search)
+        )
+    
+    if status_filter:
+        documents = documents.filter(status=status_filter)
+    
+    if category_filter:
+        documents = documents.filter(category=category_filter)
+    
+    serializer = DocumentSerializer(documents, many=True)
+    
+    return Response({
+        'success': True,
+        'documents': serializer.data
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_restore_document(request, document_id):
+    """Restore archived document (admin only)"""
+    try:
+        document = Document.objects.get(id=document_id, is_archived=True)
+        document.is_archived = False
+        document.archived_at = None
+        document.archived_by = None
+        document.save()
+        
+        # Create history entry
+        DocumentHistory.objects.create(
+            document=document,
+            action='restored',
+            changed_by=request.user,
+            comment='Document restored from archive by admin'
+        )
+        
+        return Response({
+            'success': True,
+            'message': 'Document restored successfully'
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Archived document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_permanently_delete_document(request, document_id):
+    """Permanently delete archived document (admin only)"""
+    try:
+        document = Document.objects.get(id=document_id, is_archived=True)
+        
+        # Delete the actual file
+        if document.file:
+            document.file.delete()
+        
+        # Delete the document record
+        document.delete()
+        
+        return Response({
+            'success': True,
+            'message': 'Document permanently deleted'
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Archived document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+# User Archive Endpoints
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def user_archived_documents(request):
+    """Get user's archived documents"""
+    documents = Document.objects.filter(
+        owner=request.user,
+        is_archived=True
+    ).order_by('-archived_at')
+    
+    # Apply filters
+    search = request.query_params.get('search', '')
+    status_filter = request.query_params.get('status', '')
+    category_filter = request.query_params.get('category', '')
+    
+    if search:
+        documents = documents.filter(
+            models.Q(name__icontains=search) |
+            models.Q(original_filename__icontains=search)
+        )
+    
+    if status_filter:
+        documents = documents.filter(status=status_filter)
+    
+    if category_filter:
+        documents = documents.filter(category=category_filter)
+    
+    serializer = DocumentSerializer(documents, many=True)
+    
+    return Response({
+        'success': True,
+        'documents': serializer.data
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def user_restore_document(request, document_id):
+    """Restore user's archived document"""
+    try:
+        document = Document.objects.get(
+            id=document_id,
+            owner=request.user,
+            is_archived=True
+        )
+        document.is_archived = False
+        document.archived_at = None
+        document.archived_by = None
+        document.save()
+        
+        # Create history entry
+        DocumentHistory.objects.create(
+            document=document,
+            action='restored',
+            changed_by=request.user,
+            comment='Document restored from archive'
+        )
+        
+        return Response({
+            'success': True,
+            'message': 'Document restored successfully'
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Archived document not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def user_permanently_delete_document(request, document_id):
+    """Permanently delete user's archived document"""
+    try:
+        document = Document.objects.get(
+            id=document_id,
+            owner=request.user,
+            is_archived=True
+        )
+        
+        # Delete the actual file
+        if document.file:
+            document.file.delete()
+        
+        # Delete the document record
+        document.delete()
+        
+        return Response({
+            'success': True,
+            'message': 'Document permanently deleted'
+        })
+    except Document.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Archived document not found'
         }, status=status.HTTP_404_NOT_FOUND)
 
 

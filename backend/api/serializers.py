@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from .models import Document, DocumentHistory, DocumentShare, Notification, ChatMessage
+from .validators import validate_file_upload
 
 User = get_user_model()
 
@@ -81,8 +82,8 @@ class DocumentSerializer(serializers.ModelSerializer):
 
 
 class DocumentUploadSerializer(serializers.ModelSerializer):
-    """Serializer for document upload"""
-    file = serializers.FileField(required=True)
+    """Serializer for document upload with enhanced security validation"""
+    file = serializers.FileField(required=True, validators=[validate_file_upload])
 
     class Meta:
         model = Document

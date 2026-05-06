@@ -30,6 +30,14 @@ urlpatterns = [
     path('admin/documents/', views.admin_all_documents, name='admin_all_documents'),
     path('admin/documents/<int:document_id>/status/', views.admin_update_document_status, name='admin_update_document_status'),
     path('admin/documents/<int:document_id>/delete/', views.admin_delete_document, name='admin_delete_document'),
+    path('admin/documents/archived/', views.admin_archived_documents, name='admin_archived_documents'),
+    path('admin/documents/<int:document_id>/restore/', views.admin_restore_document, name='admin_restore_document'),
+    path('admin/documents/<int:document_id>/permanent-delete/', views.admin_permanently_delete_document, name='admin_permanently_delete_document'),
+    
+    # User archive endpoints
+    path('documents/archived/', views.user_archived_documents, name='user_archived_documents'),
+    path('documents/<int:document_id>/restore/', views.user_restore_document, name='user_restore_document'),
+    path('documents/<int:document_id>/permanent-delete/', views.user_permanently_delete_document, name='user_permanently_delete_document'),
     
     # Notification endpoints
     path('notifications/', views.get_notifications, name='get_notifications'),

@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     # Third party apps
     'rest_framework',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',  # JWT token blacklist
     'corsheaders',
     
     # Local apps
@@ -88,13 +89,16 @@ if not config('DB_PASSWORD', default=''):
         }
     }
 
-# Password validation
+# Password validation - Enhanced Security
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {
+            'min_length': 8,  # Minimum 8 characters
+        }
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -136,28 +140,27 @@ REST_FRAMEWORK = {
     'PAGE_SIZE': 20,
 }
 
-# JWT Settings
+# JWT Settings - Enhanced Security
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
-    'ROTATE_REFRESH_TOKENS': False,
-    'BLACKLIST_AFTER_ROTATION': True,
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),      # Short-lived tokens (1 hour)
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),      # Refresh tokens last 7 days
+    'ROTATE_REFRESH_TOKENS': True,                    # Generate new refresh token on use
+    'BLACKLIST_AFTER_ROTATION': True,                 # Blacklist old tokens
     'UPDATE_LAST_LOGIN': True,
     'ALGORITHM': 'HS256',
     'SIGNING_KEY': SECRET_KEY,
     'AUTH_HEADER_TYPES': ('Bearer',),
+    'AUTH_TOKEN_CLASSES': ('rest_framework_simplejwt.tokens.AccessToken',),
 }
 
-# CORS settings
+# CORS settings - Enhanced Security
+CORS_ALLOW_ALL_ORIGINS = False  # NEVER True in production!
 CORS_ALLOWED_ORIGINS = config(
     'CORS_ALLOWED_ORIGINS',
     default='http://localhost:3000,http://127.0.0.1:3000'
 ).split(',')
 
 CORS_ALLOW_CREDENTIALS = True
-
-# Allow all methods and headers for development
-CORS_ALLOW_ALL_ORIGINS = False  # Set to True only for development if needed
 CORS_ALLOW_METHODS = [
     'DELETE',
     'GET',
@@ -200,3 +203,36 @@ ALLOWED_DOCUMENT_TYPES = [
     'text/plain',
     'text/csv',
 ]
+
+# ============================================
+# SECURITY HEADERS - Enhanced Protection
+# ============================================
+
+# XSS Protection
+SECURE_BROWSER_XSS_FILTER = True
+
+# Prevent MIME type sniffing
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# Production Security Settings (Enable when deploying)
+# Uncomment these when you have HTTPS/SSL certificate:
+# SECURE_SSL_REDIRECT = True
+# SESSION_COOKIE_SECURE = True
+# CSRF_COOKIE_SECURE = True
+# SECURE_HSTS_SECONDS = 31536000  # 1 year
+# SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+# SECURE_HSTS_PRELOAD = True
+
+# Session Security
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# Rate Limiting Cache (for django-ratelimit)
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'unique-snowflake',
+    }
+}
